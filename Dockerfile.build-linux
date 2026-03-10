@@ -1,0 +1,88 @@
+# ============================================================
+# Build JMeter Compare GUI for Ubuntu Linux (amd64)
+# Using Python 3.11 on Ubuntu base for native tkinter support
+#
+# Usage:
+#   docker build -f Dockerfile.build-linux -t jmeter-build-linux .
+#   docker run --rm -v ./output:/output jmeter-build-linux
+# ============================================================
+FROM ubuntu:22.04
+
+ENV DEBIAN_FRONTEND=noninteractive
+
+RUN apt-get update && apt-get install -y --no-install-recommends \
+    python3 \
+    python3-pip \
+    python3-tk \
+    python3-dev \
+    dpkg-dev \
+    binutils \
+    && rm -rf /var/lib/apt/lists/*
+
+RUN pip3 install --no-cache-dir pyinstaller
+
+WORKDIR /build
+
+COPY jmeter_compare.py .
+COPY jmeter_compare_gui.py .
+
+# --- Build standalone binary ---
+RUN pyinstaller \
+    --onefile \
+    --windowed \
+    --name "jmeter-compare-gui" \
+    --hidden-import=jmeter_compare \
+    --add-data "jmeter_compare.py:." \
+    --clean \
+    --noconfirm \
+    jmeter_compare_gui.py
+
+# --- Build .deb package ---
+ENV APP_NAME="jmeter-compare-gui" \
+    APP_VERSION="2.0.0" \
+    APP_DESC="JMeter Result Comparator — Compare 2-5 JMeter result folders with GUI" \
+    ARCH="amd64"
+
+RUN mkdir -p deb_build/DEBIAN \
+    deb_build/usr/local/bin \
+    deb_build/usr/share/applications \
+    deb_build/usr/share/doc/${APP_NAME} \
+ && cp dist/${APP_NAME} deb_build/usr/local/bin/${APP_NAME} \
+ && chmod 755 deb_build/usr/local/bin/${APP_NAME}
+
+# DEBIAN/control
+RUN echo "Package: ${APP_NAME}\n\
+Version: ${APP_VERSION}\n\
+Section: utils\n\
+Priority: optional\n\
+Architecture: ${ARCH}\n\
+Maintainer: Javis Team <javis@protontech.vn>\n\
+Description: ${APP_DESC}\n\
+ Compare 2-5 JMeter result folders side by side.\n\
+ Supports CSV, JTL (CSV and XML mode).\n\
+ Auto-detect JMeter files, skip non-JMeter files.\n\
+ Generate HTML reports and CSV summaries." > deb_build/DEBIAN/control
+
+# DEBIAN/postinst
+RUN printf '#!/bin/bash\necho "JMeter Compare GUI installed successfully."\necho "Run: jmeter-compare-gui"\n' > deb_build/DEBIAN/postinst \
+ && chmod 755 deb_build/DEBIAN/postinst
+
+# .desktop file
+RUN echo "[Desktop Entry]\n\
+Name=JMeter Compare\n\
+Comment=${APP_DESC}\n\
+Exec=/usr/local/bin/${APP_NAME}\n\
+Terminal=false\n\
+Type=Application\n\
+Categories=Development;Testing;\n\
+Keywords=jmeter;performance;load;test;compare;" > deb_build/usr/share/applications/${APP_NAME}.desktop
+
+# Build .deb
+RUN dpkg-deb --build --root-owner-group deb_build ${APP_NAME}_${APP_VERSION}_${ARCH}.deb
+
+# --- Prepare output ---
+RUN mkdir -p /output \
+ && cp dist/${APP_NAME} /output/ \
+ && cp ${APP_NAME}_${APP_VERSION}_${ARCH}.deb /output/
+
+CMD ["cp", "-r", "/output/.", "/host-output/"]
